@@ -5,13 +5,133 @@ Anjali Rao and Nikhil Kamalkumar Advani
 Code for the paper [AI Training Manager: Bounded Closed-Loop Control of Adaptive
 Training Recipes](https://arxiv.org/abs/2606.29871) (arXiv:2606.29871).
 
-This repository contains the released reinforcement-learning environment,
-training code, two-stage AI training manager, exact experiment configurations,
-action bounds, response verifier, random seeds, and reproduction instructions
-used for the randomized robotic-arm experiments.
+Can the same training manager help an arm that rarely reaches its target
+and one that keeps hitting obstacles? This repository contains the paper's
+reinforcement-learning experiment: a randomized two-link arm trained with
+Proximal Policy Optimization (PPO).
 
-The repository contains source and reproducibility artifacts only. It excludes
-generated run outputs, private API keys, and cached model responses.
+Every 20 PPO updates, a two-stage manager reviews training diagnostics and
+previous interventions. It can adjust the training recipe, keep it unchanged,
+or request a gated rollback or stop. A deterministic verifier checks the
+proposal before the trainer applies it. **The manager never chooses the arm's
+actions or edits learned weights directly.**
+
+[Quick start](#quick-start) · [Sample outputs](examples/README.md) · [Exact prompts](#exact-prompts) · [Control bounds](#action-surface-and-bounds) · [Paper PDF](https://arxiv.org/pdf/2606.29871)
+
+## Results
+
+**How often did the arm reach the target safely?** Final held-out deterministic
+safe success, mean ± SD across three seeds, as reported on
+[page 7 of the paper](https://arxiv.org/pdf/2606.29871#page=7). Higher is better.
+
+| Starting recipe | Fixed PPO | PPO + Manager | Change in mean |
+|:---|---:|---:|---:|
+| Conservative | 41.3% ± 3.6% | **70.5% ± 2.1%** | +29.2 percentage points |
+| Aggressive | 12.1% ± 1.9% | **76.4% ± 3.7%** | +64.3 percentage points |
+
+The fixed baseline scored **69.5% ± 3.7%**. Both stress tests changed several
+settings at once. They compare training strategies, not the effect of any one
+control or superiority over a well-tuned baseline.
+
+[![Figure 4: Deterministic safe success, collision rate and final distance to goal for the baseline and both stress recipes with and without the manager.](docs/figures/rl-results.png)](https://arxiv.org/pdf/2606.29871#page=7)
+
+*Figure 4. Training diagnostics, not the held-out test above. Lines show
+three-seed means; bands show ±1 SD.* Read the first two panels together:
+the conservative arm rarely collided but often failed to finish. The aggressive
+arm collided in most episodes. With the same instructions and controls, the
+manager increased the actor learning rate in the conservative runs and
+reduced it in the aggressive runs.
+
+## How it works
+
+[![Figure 2: Training telemetry and decision history inform Stage 1. Stage 2 formats the proposal, and a deterministic verifier gates updates to the training recipe.](docs/figures/architecture.png)](https://arxiv.org/pdf/2606.29871#page=3)
+
+*Figure 2. The feedback loop.* Stage 1 recommends an action and predicts what
+should happen next. Stage 2 translates that recommendation into JSON. The
+trainer checks it against the [allowed actions](#action-surface-and-bounds)
+and records the outcome for later decisions.
+
+Both figures are extracted from the linked paper by Anjali Rao and Nikhil
+Kamalkumar Advani. The table quotes the paper, not an aggregation of the
+[single-seed examples](examples/README.md).
+
+## Quick start
+
+Python 3.11 or newer is recommended. No dataset download, GPU or API key is
+needed for verification, plotting the samples or running fixed PPO.
+
+```bash
+git clone https://github.com/NikAdvani16/AI-Training-Manager.git
+cd AI-Training-Manager
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install --upgrade pip
+python -m pip install -r requirements.txt
+python verify_release.py
+```
+
+The verifier also runs the unit tests. To explore without training or making
+API calls, plot a historical run and preview a managed command:
+
+```bash
+python plot.py --run_dir examples/aggressive_manager
+python run_experiment.py --condition aggressive --seed 40 --manager --device auto --dry-run
+```
+
+Open `examples/aggressive_manager/plots/baseline_metrics.png` for the curves
+or `task_geometry_samples.png` in that folder for sampled scenes. The plotter
+uses the same filenames for every condition.
+
+`--device auto` uses Apple MPS when available and otherwise uses CPU. To require
+MPS, pass `--device mps`; the trainer fails immediately if MPS is unavailable.
+For scale, the [sample baseline](examples/baseline/metrics.csv) logged
+1,074 seconds (about 18 minutes) through update 500 on MPS, before held-out
+evaluation. This is one measurement, not a hardware requirement.
+
+## Reproducing Runs
+
+The results reported in the [paper](https://arxiv.org/abs/2606.29871) use seeds `40`, `41`, and `42`. These are
+recorded for exact reproduction; `--seed` accepts any non-negative integer, so
+users may run additional seeds or their own seed sets.
+
+Run a fixed baseline:
+
+```bash
+python run_experiment.py --condition baseline --seed 40 --device auto
+```
+
+Run either fixed comparison condition:
+
+```bash
+python run_experiment.py --condition conservative --seed 40 --device auto
+python run_experiment.py --condition aggressive --seed 40 --device auto
+```
+
+### Optional: enable the manager
+
+**Paid API calls.** Set `OPENAI_API_KEY` in your environment using your secret
+manager. Do not commit a key. Choose one command per run:
+
+```bash
+python run_experiment.py --condition conservative --seed 40 --manager --device auto
+python run_experiment.py --condition aggressive --seed 40 --manager --device auto
+```
+
+Budget for 25 requests in a full 500-update run. Each uses one `gpt-5.4`
+call and, if formatting is reached, one or two `gpt-5.4-mini` calls. Exact
+dollar costs were not available in the logs.
+
+**Reproduction note:** The paper reports 144 requests across six managed runs.
+The released code schedules 25 per full run (updates 15 through 495), of
+which 24 can affect subsequent PPO training. The last targets update 500.
+The available logs do not establish how the paper counted that last request.
+Model responses and their arrival times can vary even with a fixed PPO seed.
+
+Use seeds `41` and `42` to reproduce the other reported runs, or provide any
+other non-negative integer seed for additional experiments. Runs are
+intentionally launched one at a time; this keeps GPU/MPS contention and API
+accounting explicit. Use `--dry-run` to print the fully resolved trainer command
+without training or calling the API.
 
 ## Task
 
@@ -92,21 +212,7 @@ definition of collision, safe success, termination, or the scene distribution.
 - `verify_release.py`: one-command release/configuration verification.
 - `plot.py`: per-run diagnostic plots and sampled task geometry.
 - `LICENSE`: MIT license.
-
-## Installation
-
-Python 3.11 or newer is recommended.
-
-```bash
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install --upgrade pip
-python -m pip install -r requirements.txt
-python verify_release.py
-```
-
-`--device auto` uses Apple MPS when available and otherwise uses CPU. To require
-MPS, pass `--device mps`; the trainer fails immediately if MPS is unavailable.
+- `examples/`: selected historical metrics, held-out results and controller records.
 
 ## Released Recipes
 
@@ -137,43 +243,6 @@ simulation time step is `0.08`.
 
 The machine-readable source of truth is `configs/`. `run_experiment.py` reads
 those files directly; the table above is explanatory, not a second config.
-
-## Reproducing Runs
-
-The results reported in the [paper](https://arxiv.org/abs/2606.29871) use seeds `40`, `41`, and `42`. These are
-recorded for exact reproduction; `--seed` accepts any non-negative integer, so
-users may run additional seeds or their own seed sets.
-
-Run a fixed baseline:
-
-```bash
-python run_experiment.py --condition baseline --seed 40 --device auto
-```
-
-Run either fixed comparison condition:
-
-```bash
-python run_experiment.py --condition conservative --seed 40 --device auto
-python run_experiment.py --condition aggressive --seed 40 --device auto
-```
-
-Run a condition with the manager:
-
-```bash
-export OPENAI_API_KEY='your-key'
-python run_experiment.py --condition conservative --seed 40 --manager --device auto
-python run_experiment.py --condition aggressive --seed 40 --manager --device auto
-```
-
-Manager runs make paid OpenAI API calls. A 500-update run requests about 25
-decisions, each consisting of one `gpt-5.4` call and one or two `gpt-5.4-mini`
-calls.
-
-Use seeds `41` and `42` to reproduce the other reported runs, or provide any
-other non-negative integer seed for additional experiments. Runs are
-intentionally launched one at a time; this keeps GPU/MPS contention and API
-accounting explicit. Use `--dry-run` to print the fully resolved trainer command
-without training or calling the API.
 
 ## Evaluation Protocol and Seeds
 
@@ -221,7 +290,7 @@ manager: a decision that has not arrived within 10 updates of its request is
 discarded as stale, logged as `ASYNC_MANAGER_STALE`, and the current recipe
 continues unchanged.
 
-Every successful manager record stores the exact Stage 1 prompt, Stage 1 output,
+Every successful manager decision record stores the exact Stage 1 prompt, Stage 1 output,
 each Stage 2 prompt and raw response, validation errors, selected action, and
 recipe after application in `controller_decisions.jsonl`.
 
@@ -236,7 +305,7 @@ rendering without contacting OpenAI:
 python export_prompts.py --condition aggressive --seed 40
 ```
 
-This writes `prompts/stage1_example.txt` and `prompts/stage2_example.txt`. Real
+This writes [Stage 1](prompts/stage1_example.txt) and [Stage 2](prompts/stage2_example.txt) examples. Real
 run logs preserve the exact rendered prompt used for every intervention.
 
 ## Action Surface and Bounds
@@ -284,7 +353,7 @@ The best checkpoint is selected using both deterministic and stochastic
 evaluation across easy, medium, and hard scenes. Its robust score is the worst
 safe-success cell minus the worst collision cell. Rollback becomes available
 only after the current robust score falls at least `0.10` below the best score
-for two consecutive evaluations and the two-evaluation cooldown has elapsed.
+for two consecutive evaluations and the two-interval (40-update) cooldown has elapsed.
 Rollback restores policy and optimizer state while retaining the active manager
 recipe. Stopping is offered only after two consecutive evaluations in which all
 six mode-by-difficulty cells have safe success at least `0.85` and collision at
