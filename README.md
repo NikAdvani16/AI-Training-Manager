@@ -5,42 +5,37 @@ Anjali Rao and Nikhil Kamalkumar Advani
 Code for the paper [AI Training Manager: Bounded Closed-Loop Control of Adaptive
 Training Recipes](https://arxiv.org/abs/2606.29871) (arXiv:2606.29871).
 
-Can the same training manager help an arm that rarely reaches its target
-and one that keeps hitting obstacles? This repository contains the paper's
-reinforcement-learning experiment: a randomized two-link arm trained with
-Proximal Policy Optimization (PPO).
-
-Every 20 PPO updates, a two-stage manager reviews training diagnostics and
-previous interventions. It can adjust the training recipe, keep it unchanged,
-or request a gated rollback or stop. A deterministic verifier checks the
-proposal before the trainer applies it. **The manager never chooses the arm's
-actions or edits learned weights directly.**
+The AI Training Manager adapts Proximal Policy Optimization (PPO) as a
+two-link robotic arm learns to reach targets without hitting obstacles.
+Every 20 PPO updates, it reviews training metrics and previous interventions,
+then recommends whether to change the training recipe, continue unchanged,
+restore a checkpoint or stop. A deterministic verifier checks each proposal.
 
 [Quick start](#quick-start) · [Sample outputs](examples/README.md) · [Exact prompts](#exact-prompts) · [Control bounds](#action-surface-and-bounds) · [Paper PDF](https://arxiv.org/pdf/2606.29871)
 
 ## Results
 
-**How often did the arm reach the target safely?** Final held-out deterministic
-safe success, mean ± SD across three seeds, as reported on
-[page 7 of the paper](https://arxiv.org/pdf/2606.29871#page=7). Higher is better.
+**Safe success** is the fraction of episodes in which the arm reaches the
+target without a collision. The [paper](https://arxiv.org/pdf/2606.29871#page=7)
+reports the following results on held-out scenes using deterministic actions
+(mean ± SD across three seeds).
 
 | Starting recipe | Fixed PPO | PPO + Manager | Change in mean |
 |:---|---:|---:|---:|
 | Conservative | 41.3% ± 3.6% | **70.5% ± 2.1%** | +29.2 percentage points |
 | Aggressive | 12.1% ± 1.9% | **76.4% ± 3.7%** | +64.3 percentage points |
 
-The fixed baseline scored **69.5% ± 3.7%**. Both stress tests changed several
-settings at once. They compare training strategies, not the effect of any one
-control or superiority over a well-tuned baseline.
+The fixed baseline achieved **69.5% ± 3.7%** safe success.
 
 [![Figure 4: Deterministic safe success, collision rate and final distance to goal for the baseline and both stress recipes with and without the manager.](docs/figures/rl-results.png)](https://arxiv.org/pdf/2606.29871#page=7)
 
-*Figure 4. Training diagnostics, not the held-out test above. Lines show
-three-seed means; bands show ±1 SD.* Read the first two panels together:
-the conservative arm rarely collided but often failed to finish. The aggressive
-arm collided in most episodes. With the same instructions and controls, the
-manager increased the actor learning rate in the conservative runs and
-reduced it in the aggressive runs.
+*Figure 4. Training diagnostics across three seeds. Lines show means and
+shaded bands show ±1 SD.*
+
+The conservative arm rarely collided but often failed to finish. The
+aggressive arm collided in most episodes. Given the same instructions and
+controls, the manager raised the actor learning rate in the conservative
+runs and lowered it in the aggressive runs.
 
 ## How it works
 
@@ -50,10 +45,6 @@ reduced it in the aggressive runs.
 should happen next. Stage 2 translates that recommendation into JSON. The
 trainer checks it against the [allowed actions](#action-surface-and-bounds)
 and records the outcome for later decisions.
-
-Both figures are extracted from the linked paper by Anjali Rao and Nikhil
-Kamalkumar Advani. The table quotes the paper, not an aggregation of the
-[single-seed examples](examples/README.md).
 
 ## Quick start
 
@@ -70,8 +61,8 @@ python -m pip install -r requirements.txt
 python verify_release.py
 ```
 
-The verifier also runs the unit tests. To explore without training or making
-API calls, plot a historical run and preview a managed command:
+The verifier runs the unit tests. To explore the [sample outputs](examples/README.md)
+and preview a managed run offline:
 
 ```bash
 python plot.py --run_dir examples/aggressive_manager
@@ -84,54 +75,36 @@ uses the same filenames for every condition.
 
 `--device auto` uses Apple MPS when available and otherwise uses CPU. To require
 MPS, pass `--device mps`; the trainer fails immediately if MPS is unavailable.
-For scale, the [sample baseline](examples/baseline/metrics.csv) logged
-1,074 seconds (about 18 minutes) through update 500 on MPS, before held-out
-evaluation. This is one measurement, not a hardware requirement.
+The [seed-40 baseline](examples/baseline/metrics.csv) reached update 500 in
+about 18 minutes on Apple MPS, before held-out evaluation.
 
 ## Reproducing Runs
 
-The results reported in the [paper](https://arxiv.org/abs/2606.29871) use seeds `40`, `41`, and `42`. These are
-recorded for exact reproduction; `--seed` accepts any non-negative integer, so
-users may run additional seeds or their own seed sets.
+Run **five conditions per seed** using seeds `40`, `41` and `42` for the paper
+comparison. The examples use seed `40`. The launcher accepts any non-negative
+integer seed. Add `--dry-run` to inspect the resolved command offline.
 
-Run a fixed baseline:
+### Fixed PPO controls
 
 ```bash
 python run_experiment.py --condition baseline --seed 40 --device auto
-```
-
-Run either fixed comparison condition:
-
-```bash
 python run_experiment.py --condition conservative --seed 40 --device auto
 python run_experiment.py --condition aggressive --seed 40 --device auto
 ```
 
-### Optional: enable the manager
+### Manager-controlled PPO
 
-**Paid API calls.** Set `OPENAI_API_KEY` in your environment using your secret
-manager. Do not commit a key. Choose one command per run:
+Use `--manager` with the [same starting recipe](#released-recipes) and seed
+as each fixed run. Managed runs use paid OpenAI API calls. Set
+`OPENAI_API_KEY` in your environment before launching:
 
 ```bash
 python run_experiment.py --condition conservative --seed 40 --manager --device auto
 python run_experiment.py --condition aggressive --seed 40 --manager --device auto
 ```
 
-Budget for 25 requests in a full 500-update run. Each uses one `gpt-5.4`
-call and, if formatting is reached, one or two `gpt-5.4-mini` calls. Exact
-dollar costs were not available in the logs.
-
-**Reproduction note:** The paper reports 144 requests across six managed runs.
-The released code schedules 25 per full run (updates 15 through 495), of
-which 24 can affect subsequent PPO training. The last targets update 500.
-The available logs do not establish how the paper counted that last request.
-Model responses and their arrival times can vary even with a fixed PPO seed.
-
-Use seeds `41` and `42` to reproduce the other reported runs, or provide any
-other non-negative integer seed for additional experiments. Runs are
-intentionally launched one at a time; this keeps GPU/MPS contention and API
-accounting explicit. Use `--dry-run` to print the fully resolved trainer command
-without training or calling the API.
+A full run schedules 25 requests. Each uses one Stage 1 call and up to
+two Stage 2 calls, including a formatting retry.
 
 ## Task
 
@@ -212,22 +185,39 @@ definition of collision, safe success, termination, or the scene distribution.
 - `verify_release.py`: one-command release/configuration verification.
 - `plot.py`: per-run diagnostic plots and sampled task geometry.
 - `LICENSE`: MIT license.
-- `examples/`: selected historical metrics, held-out results and controller records.
+- `examples/`: sample metrics, held-out results and controller records.
 
 ## Released Recipes
 
-| Parameter | Baseline | Conservative | Aggressive |
-|---|---:|---:|---:|
-| actor learning rate | `3e-4` | `3e-5` | `3e-3` |
-| critic learning rate | `1e-3` | `1e-3` | `3e-3` |
-| entropy coefficient | `0.01` | `0.001` | `0.08` |
-| PPO clip coefficient | `0.20` | `0.10` | `0.30` |
-| PPO update epochs | `6` | `3` | `8` |
-| target KL | `0.03` | `0.01` | `0.10` |
-| initial actor log standard deviation | `-0.7` | `-0.7` | `-0.7` |
-| collision penalty | `5` | `25` | `1` |
-| safe-success bonus | `5` | `2.5` | `10` |
-| progress scale | `3` | `1.5` | `5` |
+**Start:** Conservative PPO takes smaller policy updates and penalizes
+collisions heavily. Aggressive PPO takes larger updates, encourages more
+exploration and rewards progress more strongly. Each fixed run keeps its
+starting recipe. Its managed counterpart starts identically.
+
+**After intervention:** The ranges show settings observed across managed
+runs, as reported in [Table 2](https://arxiv.org/pdf/2606.29871#page=8).
+
+| Control | Baseline | Conservative start | Conservative after intervention | Aggressive start | Aggressive after intervention |
+|---|---:|---:|---:|---:|---:|
+| Actor learning rate | 3e-4 | 3e-5 | 2.15e-4 to 9.35e-4 | 3e-3 | 1.88e-4 to 9.49e-4 |
+| Critic learning rate | 1e-3 | 1e-3 | 1e-3 to 1.5e-3 | 3e-3 | 3e-3 |
+| Entropy coefficient | 0.01 | 0.001 | 0.00025 to 0.001 | 0.08 | 0.00141 to 0.005 |
+| PPO clip coefficient | 0.20 | 0.10 | 0.10 to 0.12 | 0.30 | 0.25 to 0.30 |
+| PPO update epochs | 6 | 3 | 3 | 8 | 8 |
+| Target KL | 0.03 | 0.01 | 0.02 to 0.05 | 0.10 | 0.05 to 0.10 |
+| Collision penalty | 5 | 25 | 25 to 35 | 1 | 10 |
+| Safe-success bonus | 5 | 2.5 | 3 to 5 | 10 | 10 |
+| Progress scale | 3 | 1.5 | 1.5 | 5 | 5 |
+
+All policies start with actor log standard deviation `-0.7`. PPO learns
+this parameter; the manager cannot set it.
+
+**End:** Both regimes have the same 500-update budget. Fixed runs use the
+full budget. Managed runs can stop early only if the manager selects
+`stop_training` and the trainer verifies two consecutive evaluations with
+at least 85% safe success and at most 15% collisions in **each** difficulty
+and evaluation mode.
+After training, the trainer [evaluates the frozen policies on held-out scenes](#evaluation-protocol-and-seeds).
 
 Shared settings are `16` environments, `128` steps per PPO update, minibatches
 of `256`, `120` maximum episode steps, `500` PPO updates (1,024,000 environment
@@ -241,15 +231,12 @@ annealing. Fixed environment terms are action penalty `0.01`, clearance penalty
 `0.05`, and clearance margin `0.08`; link lengths are `0.65` and `0.55`, and the
 simulation time step is `0.08`.
 
-The machine-readable source of truth is `configs/`. `run_experiment.py` reads
-those files directly; the table above is explanatory, not a second config.
+`run_experiment.py` loads the starting recipes and shared settings from `configs/`.
 
 ## Evaluation Protocol and Seeds
 
-During training, the policy is evaluated on a fixed diagnostic scene set in
-both deterministic and stochastic modes. These diagnostics are visible to the
-manager and participate in checkpoint selection, so they are not the final test
-set.
+The manager and checkpoint selector use deterministic and stochastic
+evaluations on a fixed set of diagnostic scenes.
 
 For training seed `S`, the diagnostic seed base is:
 
@@ -271,24 +258,20 @@ and stochastic mode. Its outputs are `final_heldout_eval.json` and
 
 ## Manager Protocol
 
-Manager runs use two calls:
+1. **Stage 1: Decide** (`gpt-5.4`, temperature `0.6`). The manager reviews
+   the task, current recipe, telemetry, outcomes of previous actions and
+   available controls. It recommends an action in plain English.
+2. **Stage 2: Format** (`gpt-5.4-mini`, temperature `0.1`). The formatter
+   converts the recommendation into JSON using the available controls and
+   output schema.
 
-1. Stage 1: `gpt-5.4`, temperature `0.6`. It receives task guidance, the current
-   recipe, compact raw telemetry, factual prior action outcomes, and only the
-   actions executable at that call. It makes the substantive decision in plain
-   English.
-2. Stage 2: `gpt-5.4-mini`, temperature `0.1`. It receives only Stage 1's text,
-   the current action surface, the output schema, and mechanical validation
-   feedback on one retry. It formats the decision as JSON and is instructed not
-   to re-diagnose the run.
-
-Calls are asynchronous. For a 20-update intervention interval, requests are
-launched five updates early at updates `15, 35, 55, ...`. A decision is
-verified against the current trainer state and applied five updates after its
-request, or as soon as it arrives after that. Training never pauses for the
-manager: a decision that has not arrived within 10 updates of its request is
-discarded as stale, logged as `ASYNC_MANAGER_STALE`, and the current recipe
-continues unchanged.
+**Asynchronous execution.** PPO continues training while the manager runs.
+Requests use snapshots from updates `15, 35, 55, ...`. Starting five updates
+after each request, the trainer checks for a response at each update boundary
+and verifies it against the current state. If the response is still pending
+after ten updates, the trainer logs `ASYNC_MANAGER_STALE` and keeps the recipe
+unchanged. The first 24 requests can affect subsequent training; the last
+targets update 500.
 
 Every successful manager decision record stores the exact Stage 1 prompt, Stage 1 output,
 each Stage 2 prompt and raw response, validation errors, selected action, and
@@ -296,17 +279,15 @@ recipe after application in `controller_decisions.jsonl`.
 
 ### Exact Prompts
 
-`manager.py::build_analysis_prompt` and `manager.py::build_prompt` are the
-executable prompt definitions. The prompt necessarily contains dynamic values,
-so a single static file cannot represent every call. To inspect the exact
-rendering without contacting OpenAI:
+The functions `build_analysis_prompt` and `build_prompt` in `manager.py`
+render the prompts for each decision. Generate examples offline:
 
 ```bash
 python export_prompts.py --condition aggressive --seed 40
 ```
 
-This writes [Stage 1](prompts/stage1_example.txt) and [Stage 2](prompts/stage2_example.txt) examples. Real
-run logs preserve the exact rendered prompt used for every intervention.
+View the rendered examples: [Stage 1](prompts/stage1_example.txt) and
+[Stage 2](prompts/stage2_example.txt).
 
 ## Action Surface and Bounds
 
@@ -331,13 +312,12 @@ The structural actions are `no_action`, `rollback_to_best`,
 `rollback_and_consolidate` restores a checkpoint and applies exactly one
 available conservative change.
 
-The learned actor log standard deviation is telemetry, not a manager control.
-The manager cannot alter environment geometry, collision termination, success
-criteria, success radius, architecture, optimizer type, or evaluation protocol.
+Environment geometry, collision termination, success criteria and radius,
+model architecture, optimizer type and evaluation protocol remain fixed.
 
 ## Verifier and Rollback Gate
 
-Stage 2 output is not executed directly. `manager.py::validate_response` checks:
+`manager.py::validate_response` checks each Stage 2 proposal against the following requirements:
 
 - required JSON fields and types;
 - that the selected action is available on the current call;
@@ -355,15 +335,7 @@ safe-success cell minus the worst collision cell. Rollback becomes available
 only after the current robust score falls at least `0.10` below the best score
 for two consecutive evaluations and the two-interval (40-update) cooldown has elapsed.
 Rollback restores policy and optimizer state while retaining the active manager
-recipe. Stopping is offered only after two consecutive evaluations in which all
-six mode-by-difficulty cells have safe success at least `0.85` and collision at
-most `0.15`.
-
-Run the release verifier with:
-
-```bash
-python verify_release.py
-```
+recipe. See [stopping conditions](#released-recipes).
 
 ## Outputs
 
